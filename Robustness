@@ -1,0 +1,77 @@
+import numpy as np
+import matplotlib
+import matplotlib.pyplot as plt
+import gymnasium as gym
+from env.custom_hopper import *
+from stable_baselines3 import SAC
+from stable_baselines3.common.evaluation import evaluate_policy
+
+
+def evaluate_on_mass(model, thigh_mass, foot_mass, n_episodes=10):
+    env = gym.make('CustomHopper-source-v0')
+    env.unwrapped.model.body_mass[2] = thigh_mass
+    env.unwrapped.model.body_mass[4] = foot_mass
+    mean_reward, _ = evaluate_policy(model, env, n_eval_episodes=n_episodes)
+    env.close()
+    return mean_reward
+
+def build_heatmap(model, thigh_Range, foot_Range, n_episodes=10):
+    rewards = np.zeros((len(thigh_Range), len(foot_Range)))
+    for i, thigh in enumerate(thigh_Range):
+        for j, foot in enumerate(foot_Range):
+            rewards[i, j] = evaluate_on_mass(model, thigh, foot, n_episodes)
+            print(f'thigh={thigh:.1f}, foot={foot:.1f} -> reward={rewards[i,j]:.1f}')
+    return rewards
+
+def plot_heatmap(rewards, thigh_Range, foot_Range, title, filename):
+    fig, ax = plt.subplots(figsize = (8, 6))
+    im = ax.imshow(rewards, cmap='RdYlGn', aspect='auto', vmin=0, vmax=1800, extent=[foot_Range[0], foot_Range[-1], thigh_Range[-1], thigh_Range[0]])
+    plt.colorbar(im, ax=ax, label='Mean Reward')
+    ax.set_xlabel('Foot Mass in kg')
+    ax.set_ylabel('Thigh Mass in kg')
+    ax.set_title(title)
+
+    ax.axvline(x=5.316, color='blue', linestyle='--', linewidth=1.5, label='Target foot mass')
+    ax.axhline(y=4.058, color='red', linestyle='--', linewidth=1.5, label='Target thigh mass')
+    ax.legend(fontsize=12)
+
+    plt.tight_layout()
+    plt.savefig(filename, dpi=150)
+    plt.close()
+    print(f'Saved: {filename}')
+
+def main():
+    thigh_Range = np.linspace(2.5, 5.5, 7)
+    foot_Range = np.linspace(3.5, 7.0, 7)
+    models_info = {
+        'No UDR (Source)': 'models/SAC_source',
+        'UDR': 'models/SAC_UDR', 
+        'CDR': 'models/SAC_curriculum',
+    }
+
+    all_rewards = {}
+
+    for name, path in models_info.items():
+        print(f'\nEvaluating: {name}')
+        model = SAC.load(path)
+        rewards = build_heatmap(model, thigh_Range, foot_Range, n_episodes=10)
+        all_rewards[name] = rewards
+        plot_heatmap(rewards, thigh_Range, foot_Range, title=f'Robustness Heatmap -{name}', filename=f'heatmap_{name.replace(" ","_").replace("(", "").replace(")", "")}.png')
+
+    diff = all_rewards['CDR'] - all_rewards['No UDR (Source)']
+    fig, ax = plt.subplots(figsize=(8, 6))
+    im = ax.imshow(diff, cmap='RdYlGn', aspect='auto', vmin=-500, vmax=500, extent=[foot_Range[0], foot_Range[-1], thigh_Range[-1], thigh_Range[0]])
+    plt.colorbar(im, ax=ax, label='Reward Difference')
+    ax.set_xlabel('Foot Mass in kg')
+    ax.set_ylabel('Thigh Mass in kg')
+    ax.set_title('CDR vs No UDR (green = CDR better)')
+    ax.axvline(x=5.316, color='blue', linestyle='--', linewidth=1.5, label='Target foot mass')
+    ax.axhline(y=4.058, color='red', linestyle='--', linewidth=1.5, label='Target thigh mass')
+    ax.legend(fontsize=12)
+    plt.tight_layout()
+    plt.savefig('heatmap_diff.png', dpi=150)
+    plt.close()
+    print(f'Saved: heatmap_diff.png')
+
+if __name__ == "__main__":
+    main()

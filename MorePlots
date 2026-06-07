@@ -1,0 +1,79 @@
+"""Performance Drop Chart"""
+
+
+import matplotlib.pyplot as plt
+import numpy as np
+
+methods = ['No DR', 'UDR', 'CDR']
+source_rewards = [1475.51, 1562.71, 1587.30]
+target_rewards = [964.34, 881.40, 1063.35]
+upper_bound = 1703.38
+
+drops = [(s - t) / s*100 for s, t in zip(source_rewards, target_rewards)]
+fig, ax = plt.subplots(figsize=(8,5))
+bars = ax.bar(methods, drops, color=['#F44336','#2196F3','#4CAF50'], edgecolor='black', linewidth=0.5, width=0.5)
+
+for bar, drop in zip(bars, drops):
+    ax.text(bar.get_x() + bar.get_width()/2, bar.get_height() + 0.3, f'{drop:.1f}%', ha='center', va='bottom', fontsize=11, fontweight='bold')
+
+ax.set_ylabel('Performance Drop Source -> Target (%)')
+ax.set_title('Reality Gap: Performance Drop per Method')
+ax.set_ylim(0, 55)
+plt.tight_layout()
+plt.savefig('PerformanceDrop.png', dpi=150)
+plt.close()
+print('Saved: PerformanceDrop.png')
+
+
+
+import os
+import gymnasium as gym
+from env.custom_hopper import *
+from stable_baselines3 import SAC
+from stable_baselines3.common.evaluation import evaluate_policy
+
+
+def get_avg_robustness(model_path, n_episodes=5):
+    model = SAC.load(model_path)
+    thigh_Range = np.linspace(2.5, 5.5, 5)
+    foot_Range = np.linspace(3.5, 7.0, 5)
+    rewards = []
+    for thigh in thigh_Range:
+        for foot in foot_Range:
+            env = gym.make('CustomHopper-source-v0')
+            env.unwrapped.model.body_mass[2] = thigh
+            env.unwrapped.model.body_mass[4] = foot
+            mean_r, _ = evaluate_policy(model, env, n_eval_episodes=n_episodes)
+            rewards.append(mean_r)
+            env.close()
+    return np.mean(rewards), np.std(rewards)
+
+models = {'No DR': 'models/SAC_source',
+              'UDR': 'models/SAC_UDR',
+              'CDR': 'models/SAC_curriculum',
+    }
+
+print('\nComputing robustness scores ......')
+names, means, stds = [], [], []
+for name, path in models.items():
+    print(f'Evaluating {name}........')
+    mean, std = get_avg_robustness(path)
+    names.append(name)
+    means.append(mean)
+    stds.append(std)
+    print(f'{name}: {mean:.2f} +/- {std:.2f}')
+
+fig, ax = plt.subplots(figsize=(8, 5))
+colors = ['#F44336','#2196F3', '#4CAF50']
+bars = ax.bar(names, means, yerr=stds, color=colors, edgecolor='black', linewidth=0.5, width=0.5, capsize=5)
+for bar, mean in zip(bars, means):
+    ax.text(bar.get_x() + bar.get_width()/2, bar.get_height() + 30, f'{mean:.0f}', ha='center', va='bottom', fontsize=11, fontweight='bold')
+
+ax.set_ylabel('Avg Reward Across Mass Variations')
+ax.set_title('Overall Robustness Score Across Dynamics Variations')
+ax.set_ylim(0, 2000)
+plt.tight_layout()
+plt.savefig('RobustnessScores.png', dpi=150)
+plt.close()
+print('Saved: RobustnessScores.png')
+

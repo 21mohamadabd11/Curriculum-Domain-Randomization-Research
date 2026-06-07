@@ -1,0 +1,106 @@
+"""Here I will implement the Curriculum Domain Rnadomization process"""
+
+import os
+import numpy as np
+import gymnasium as gym
+from env.custom_hopper import *
+from stable_baselines3 import SAC
+from stable_baselines3.common.evaluation import evaluate_policy
+
+
+class CurriculumDRWrapper(gym.Wrapper):
+
+    def __init__(self, env, base_masses, max_deltas, threshold=1200, expand_step=0.1):
+        super().__init__(env)
+        self.base_masses = base_masses
+        self.max_deltas = max_deltas
+        self.threshold = threshold
+        self.expand_step = expand_step
+        self.current_deltas = {k: 0.1 for k in base_masses}
+        self.episode_rewards = []
+        self.current_episode_reward = 0
+
+    def expand_ranges(self):
+        for k in self.current_deltas:
+            self.current_deltas[k] = min(
+                self.current_deltas[k] + self.expand_step,
+                self.max_deltas[k]
+            )
+
+    def reset(self, **kwargs):
+
+        if len(self.episode_rewards) >= 10:
+            avg_reward = np.mean(self.episode_rewards[-10:])
+            if avg_reward >= self.threshold:
+                self.expand_ranges()
+
+        for body_index, base_mass in self.base_masses.items():
+            delta = self.current_deltas[body_index]
+            new_mass = np.random.uniform(base_mass - delta, base_mass + delta)
+            self.env.unwrapped.model.body_mass[body_index] = max(0.1, new_mass)
+
+        self.current_episode_reward = 0 
+        return self.env.reset(**kwargs)
+
+    def step(self, action):
+        obs, reward, terminated, truncated, info = self.env.step(action)
+        self.current_episode_reward += reward
+        if terminated or truncated:
+            self.episode_rewards.append(self.current_episode_reward)
+        
+        return obs, reward, terminated, truncated, info
+
+
+def make_currivulum_env():
+    env = gym.make('CustomHopper-source-v0')
+    base_masses = {
+        2: 4.058,
+        3: 2.781,
+        4: 5.316,
+    }
+
+    max_deltas = {
+        2: 1.5,
+        3: 1.0,
+        4: 1.5,
+    }
+
+    return CurriculumDRWrapper(env, base_masses, max_deltas, threshold=1200, expand_step=0.1)
+
+def main():
+    train_env = make_currivulum_env()
+    print('CDR training starting.................')
+
+    model = SAC(
+        'MlpPolicy',
+        train_env,
+        verbose=1,
+        learning_rate = 3e-4,
+        batch_size=256,
+        gamma=0.99,
+        tau=0.005,
+        ent_coef='auto',
+
+    )
+
+    model.learn(total_timesteps = 500_000)
+
+    os.makedirs('models', exist_ok=True)
+    model.save('models/SAC_curriculum')
+    print('\nModel saved to models/SAC_curriculum')
+    print(f'Final randomization deltas: {train_env.current_deltas}')
+
+    source_env = gym.make('CustomHopper-source-v0')
+    mean_src, std_src = evaluate_policy(model, source_env, n_eval_episodes=50)
+    print(f'Curriculum to source: {mean_src:.2f} +/- {std_src:.2f}')
+    source_env.close()
+
+    target_env = gym.make('CustomHopper-target-v0')
+    mean_tgt, std_tgt = evaluate_policy(model, target_env, n_eval_episodes=50)
+    print(f'Curriculum to target: {mean_tgt:.2f} +/- {std_tgt:.2f}')
+    target_env.close()
+
+    target_env.close()
+
+if __name__ == "__main__":
+    main() 
